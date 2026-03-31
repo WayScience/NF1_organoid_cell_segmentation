@@ -3,7 +3,7 @@ import sys
 
 sys.path.append("utils")
 import pathlib
-from typing import Any
+from typing import Any, Callable
 
 import joblib
 import mlflow
@@ -16,8 +16,7 @@ from callbacks.utils.SampleImages import SampleImages
 from callbacks.utils.SaveEpochSlices import SaveEpochSlices
 from callbacks.utils.SaveWholeSlices import SaveWholeSlices
 from datasets.dataset_00.CellSlicetoSliceDataset import CellSlicetoSliceDataset
-from datasets.dataset_00.utils.image_metadata import (get_image_paths,
-                                                      get_image_specs)
+from datasets.dataset_00.utils.image_metadata import get_image_paths, get_image_specs
 from datasets.dataset_00.utils.ImagePostProcessor import ImagePostProcessor
 from datasets.dataset_00.utils.ImagePreProcessor import ImagePreProcessor
 from datasets.dataset_00.utils.ImageSelector import ImageSelector
@@ -44,12 +43,14 @@ class OptimizationManager:
         hash_splitter: Any,
         dataset: Any,
         callbacks_args: dict[str, Any],
+        model_factory: Callable[[], torch.nn.Module],
         **trainer_kwargs,
     ):
         self.trainer = trainer
         self.hash_splitter = hash_splitter
         self.dataset = dataset
         self.callbacks_args = callbacks_args
+        self.model_factory = model_factory
         self.trainer_kwargs = trainer_kwargs
 
     def __call__(self, trial):
@@ -65,8 +66,11 @@ class OptimizationManager:
         self.trainer_kwargs["train_dataloader"] = train_dataloader
         self.trainer_kwargs["val_dataloader"] = val_dataloader
 
+        model = self.model_factory()
+        self.trainer_kwargs["model"] = model
+
         optimizer_params = {
-            "params": self.trainer_kwargs["model"].parameters(),
+            "params": model.parameters(),
             "lr": lr,
             "betas": (0.5, 0.999),
         }
@@ -267,16 +271,12 @@ callbacks_args = {
 
 # %%
 
-unet = UNet(in_channels=3, out_channels=3)
-
-# %%
-
 optimization_manager = OptimizationManager(
     trainer=UNetTrainer,
     hash_splitter=hash_splitter,
     dataset=crop_image_dataset,
     callbacks_args=callbacks_args,
-    model=unet,
+    model_factory=lambda: UNet(in_channels=3, out_channels=3),
     epochs=20,
 )
 
