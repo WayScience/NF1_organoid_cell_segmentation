@@ -28,7 +28,6 @@ class SaveWholeSlices:
         image_postprocessor: Any = lambda x: x,
         local_save_path: Optional[pathlib.Path] = None,
     ):
-
         self.image_dataset = image_dataset
         self.image_dataset_idxs = image_dataset_idxs
         self.image_specs = image_specs
@@ -61,7 +60,7 @@ class SaveWholeSlices:
         weight = torch.zeros_like(output)
 
         spatial_ranges = [
-            range(0, s - c, st)
+            range(0, s - c + 1, st)
             for s, c, st in zip(padded_image.shape, self.crop_shape, self.stride)
         ]
 
@@ -83,7 +82,8 @@ class SaveWholeSlices:
             output[all_slices] += generated_prediction
             weight[all_slices] += 1.0
 
-        output /= weight
+        valid_weight = weight > 0
+        output[valid_weight] /= weight[valid_weight]
 
         return output[self.original_crop_coords]
 
@@ -176,10 +176,8 @@ class SaveWholeSlices:
         model: torch.nn.Module,
         epoch: Optional[int] = None,
     ) -> None:
-
         self.epoch = epoch
         for sample_idx in self.image_dataset_idxs:
-
             image_sample = self.image_dataset[sample_idx]
             self.image_specs["image_shape"][0] = tifffile.imread(
                 image_sample["input_path"]
