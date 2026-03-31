@@ -44,7 +44,6 @@ class Callbacks:
         """
 
         for name, loss_value in self.loss.get_metric_data().items():
-
             # Stores the loss value to assess if training should stop early
             if "loss" in name and "component" not in name:
                 self.loss_value = loss_value
@@ -69,7 +68,6 @@ class Callbacks:
         device: Union[str, torch.device] = "cuda",
         **kwargs,
     ) -> None:
-
         model.eval()
 
         with torch.no_grad():
@@ -176,12 +174,13 @@ class Callbacks:
             )
 
         # Images can be saved in different ways if desired in the future
-        if self.image_savers is not None and not isinstance(self.image_savers, list):
-            self.image_savers(model=model, epoch=epoch)
-
-        else:
+        if self.image_savers is None:
+            pass
+        elif isinstance(self.image_savers, list):
             for image_saver in self.image_savers:
                 image_saver(model=model, epoch=epoch)
+        else:
+            self.image_savers(model=model, epoch=epoch)
 
         val_sample = next(iter(val_dataloader))
         val_sample = val_sample["input"]
