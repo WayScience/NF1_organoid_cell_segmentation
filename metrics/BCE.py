@@ -202,7 +202,7 @@ class BCE(AbstractMetric):
                 3 * self.total_elements
             )
         else:
-            bce_total = torch.zeros(3, device=self.device)
+            bce_total = torch.tensor(0.0, device=self.device)
 
         metrics[f"bce_total{base_prefix}{self.data_split_logging}"] = bce_total.item()
 
@@ -210,7 +210,7 @@ class BCE(AbstractMetric):
             if self.total_elements > 0:
                 value = average_loss[mask_idx]
             else:
-                value = torch.zeros(1, device=self.device)
+                value = torch.tensor(0.0, device=self.device)
 
             metrics[f"bce_{mask_name}{component_prefix}{self.data_split_logging}"] = (
                 value.item()
