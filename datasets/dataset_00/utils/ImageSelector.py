@@ -103,7 +103,6 @@ class ImageSelector:
             img.shape[0] - neighbors_per_side,
             self.slice_stride,
         ):
-
             selected_zslices = []
 
             for z_index_neigh in range(
@@ -129,7 +128,9 @@ class ImageSelector:
         overlapping_data = []
 
         for locations in data_locations:
-            for input_location, target_location in zip(locations["input"], locations["target"]):
+            for input_location, target_location in zip(
+                locations["input"], locations["target"]
+            ):
                 input_info = locations["input"][input_location]
                 target_info = locations["target"][target_location]
 
@@ -189,31 +190,33 @@ class ImageSelector:
         """
 
         crop_coords = []
-        y_starts = list(
-            range(
-                0,
-                self.image_shape[1]
-                - (2 * self.crop_margin)  # Both sides of the images were removed
-                - self.crop_stride
-                + 1,
-                self.crop_stride,
+        h_margin = self.crop_margin
+        w_margin = self.crop_margin
+        crop_h = self.input_crop_shape[1]
+        crop_w = self.input_crop_shape[2]
+
+        h_min = h_margin
+        w_min = w_margin
+        h_max_start = self.image_shape[1] - h_margin - crop_h
+        w_max_start = self.image_shape[2] - w_margin - crop_w
+
+        if h_max_start < h_min or w_max_start < w_min:
+            raise ValueError(
+                "Crop margin/crop size leaves no valid crop region. "
+                "Reduce crop_margin or crop size."
             )
-        )
-        x_starts = list(
-            range(
-                0,
-                self.image_shape[2] - (2 * self.crop_margin) - self.crop_stride + 1,
-                self.crop_stride,
-            )
-        )
+
+        y_starts = range(h_min, h_max_start + 1, self.crop_stride)
+        x_starts = range(w_min, w_max_start + 1, self.crop_stride)
+
         for y in y_starts:
             for x in x_starts:
                 crop_coords.append(
                     {
                         "height_start": y,
-                        "height_end": y + self.input_crop_shape[1],
+                        "height_end": y + crop_h,
                         "width_start": x,
-                        "width_end": x + self.input_crop_shape[2],
+                        "width_end": x + crop_w,
                     }
                 )
         return crop_coords
@@ -226,7 +229,6 @@ class ImageSelector:
                 data_crop = base_data.copy()
                 data_crop["crop_coords"] = crop
                 data_crops.append(data_crop)
-
 
         return data_crops
 
