@@ -8,7 +8,10 @@ from instance_to_semantic_segmentation import instance_to_semantic_segmentation
 
 class ImagePreProcessor:
     """
-    Processes the image prior to model training and inferencing
+    Process image tensors prior to training and inference.
+
+    This preprocessor normalizes inputs and converts instance masks to semantic
+    channels. Spatial border exclusion is handled downstream via ``loss_mask``.
     """
 
     def __init__(
@@ -78,6 +81,11 @@ class ImagePreProcessor:
         Z: Number of Z-slices
         H: Height of the image (in pixels)
         W: Width of the image (in pixels)
+
+        Notes
+        -----
+        No H/W border cropping is applied here; crop-margin handling is performed
+        later through a supervision mask to preserve input/target alignment.
         """
 
         if self.input_transform is not None:

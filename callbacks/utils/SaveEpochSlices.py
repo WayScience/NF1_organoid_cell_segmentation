@@ -13,7 +13,10 @@ from .border_mask import apply_border_mask
 
 class SaveEpochSlices:
     """
-    Saves image crops containing multiple slices
+    Save crop-level images for inspection during training.
+
+    Inputs are saved unmasked for context. Target and generated segmentation
+    outputs are saved with crop-margin border masking.
     """
 
     def __init__(
@@ -100,11 +103,13 @@ class SaveEpochSlices:
         return self.image_postprocessor(model(image.unsqueeze(0)).squeeze(0))
 
     def __call__(self, model: torch.nn.Module, epoch: int) -> None:
+        """Save selected crop samples for an epoch."""
         self.epoch = epoch
         for sample_idx in self.image_dataset_idxs:
             sample = self.image_dataset[sample_idx]
             self.metadata = sample["metadata"]
 
+            # Mask uncertain segmentation borders for artifact consistency.
             masked_target = apply_border_mask(
                 image=sample["target"], crop_margin=self.crop_margin
             )
@@ -126,6 +131,7 @@ class SaveEpochSlices:
                 generated_prediction = self.predict_target(
                     image=sample["input"], model=model
                 )
+                # Keep full input context, but save masked segmentation outputs.
                 generated_prediction = apply_border_mask(
                     image=generated_prediction, crop_margin=self.crop_margin
                 )

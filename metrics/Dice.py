@@ -60,6 +60,7 @@ class Dice(AbstractMetric):
     def _prepare_loss_mask(
         loss_mask: Optional[torch.Tensor], targets: torch.Tensor
     ) -> torch.Tensor:
+        """Validate and broadcast a loss mask to match target shape."""
         if loss_mask is None:
             return torch.ones_like(targets[:, :1, :, :, :])
 
@@ -95,7 +96,10 @@ class Dice(AbstractMetric):
         **kwargs,
     ) -> dict[str, torch.Tensor] | None:
         """
-        data_split_logging should not be defined if computing the loss for backpropagation
+        data_split_logging should not be defined if computing the loss for backpropagation.
+
+        Dice/IoU statistics are accumulated over valid pixels only when
+        ``loss_mask`` is provided.
         """
 
         if generated_predictions.shape != targets.shape:

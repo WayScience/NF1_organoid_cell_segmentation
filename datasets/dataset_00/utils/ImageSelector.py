@@ -186,7 +186,10 @@ class ImageSelector:
 
     def generate_crop_coords(self):
         """
-        Naive crop selection
+        Naive crop selection in original image coordinates.
+
+        Coordinates start at 0 (no crop-margin offset) so input and target stay
+        in the same spatial frame. Border supervision is handled by ``loss_mask``.
         """
 
         crop_coords = []

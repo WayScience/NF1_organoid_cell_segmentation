@@ -95,6 +95,11 @@ class BCE(AbstractMetric):
     def _prepare_loss_mask(
         loss_mask: Optional[torch.Tensor], targets: torch.Tensor
     ) -> torch.Tensor:
+        """Validate and broadcast a loss mask to match target shape.
+
+        Accepts masks shaped ``(B, 1, Z, H, W)`` or ``(B, 1, H, W)`` and
+        broadcasts channels to match ``targets``.
+        """
         if loss_mask is None:
             return torch.ones_like(targets[:, :1, :, :, :])
 
@@ -130,7 +135,9 @@ class BCE(AbstractMetric):
         **kwargs,
     ) -> dict[str, torch.Tensor] | torch.Tensor:
         """
-        data_split_logging should not be defined if computing the loss for backpropagation
+        data_split_logging should not be defined if computing the loss for backpropagation.
+
+        Loss is reduced over valid pixels only when ``loss_mask`` is provided.
         """
 
         if generated_predictions.shape != targets.shape:

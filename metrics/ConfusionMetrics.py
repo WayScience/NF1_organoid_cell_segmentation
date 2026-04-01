@@ -49,6 +49,7 @@ class ConfusionMetrics(AbstractMetric):
     def _prepare_loss_mask(
         loss_mask: Optional[torch.Tensor], targets: torch.Tensor
     ) -> torch.Tensor:
+        """Validate and broadcast a loss mask to match target shape."""
         if loss_mask is None:
             return torch.ones_like(targets[:, :1, :, :, :])
 
@@ -83,6 +84,7 @@ class ConfusionMetrics(AbstractMetric):
         loss_mask: Optional[torch.Tensor] = None,
         **kwargs,
     ) -> dict[str, torch.Tensor] | None:
+        """Accumulate confusion counts over valid pixels only when masked."""
         if generated_predictions.shape != targets.shape:
             raise ValueError(
                 "The generated predictions and targets must be the same shape."

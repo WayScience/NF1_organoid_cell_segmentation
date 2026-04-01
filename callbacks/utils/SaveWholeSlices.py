@@ -14,7 +14,10 @@ from .save_utils import save_image_locally, save_image_mlflow
 
 class SaveWholeSlices:
     """
-    Saves chosen images, and all voxels from those images, to a 3D tiff format either locally or in MLflow.
+    Save whole-volume inputs and segmentation outputs.
+
+    Inputs are saved at full spatial extent, while target and generated
+    segmentation outputs are masked at the crop-margin border.
     """
 
     def __init__(
@@ -46,6 +49,12 @@ class SaveWholeSlices:
     def compute_padded_valid_mask(
         self, padded_image_shape: tuple[int, int, int], device: torch.device
     ) -> torch.Tensor:
+        """Build a padded valid-region mask used during prediction stitching.
+
+        The mask is defined in padded image coordinates and excludes the outer
+        H/W border by ``crop_margin`` within the original (unpadded) field of view.
+        Z slices are not margin-masked.
+        """
         valid_mask = torch.zeros(padded_image_shape, dtype=torch.float32, device=device)
 
         z_slice = self.original_crop_coords[1]
@@ -84,6 +93,12 @@ class SaveWholeSlices:
             Z -> Number of Z slices
             H -> Image Height
             W -> Image Width
+
+        Notes
+        -----
+        Patch predictions are stitched by weighted averaging. Both accumulated
+        predictions and accumulation weights are masked so only valid pixels
+        (as defined by ``crop_margin``) contribute to the final output.
         """
 
         output = torch.zeros(
@@ -116,6 +131,7 @@ class SaveWholeSlices:
                     generated_prediction=model(crop)
                 ).squeeze(0)
 
+            # Keep only valid contributions while stitching overlapped patches.
             crop_valid_mask = valid_mask[slices].unsqueeze(0)
             all_slices = (slice(None), *slices)
             output[all_slices] += generated_prediction * crop_valid_mask

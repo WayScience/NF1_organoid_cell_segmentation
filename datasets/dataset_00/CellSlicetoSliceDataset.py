@@ -13,6 +13,9 @@ class CellSlicetoSliceDataset(Dataset):
     """
     Iterable Slice Dataset for brightfield and masked Images,
     which support image selection and preprocessing.
+
+    Samples include a ``loss_mask`` used to exclude uncertain border pixels
+    (derived from ``crop_margin``) during loss and metric computation.
     """
 
     def __init__(
@@ -69,7 +72,10 @@ class CellSlicetoSliceDataset(Dataset):
 
     def process_load_images(self):
         """
-        Processes and loads images.
+        Process and load input/target tensors for crop extraction.
+
+        Spatial geometry is kept in the original image coordinate frame.
+        Border exclusion is handled by ``loss_mask`` rather than target cropping.
         """
 
         input_image = (tifffile.imread(self.input_path).astype(np.float32))[
@@ -110,6 +116,11 @@ class CellSlicetoSliceDataset(Dataset):
         width_end: int,
         device: torch.device,
     ) -> torch.Tensor:
+        """Compute crop-local valid supervision mask from global coordinates.
+
+        The returned mask has shape ``(1, 1, H, W)`` and excludes the global
+        H/W border region defined by ``crop_margin``.
+        """
         crop_height = height_end - height_start
         crop_width = width_end - width_start
 
@@ -190,6 +201,7 @@ class CellSlicetoSliceDataset(Dataset):
                     cache_dir / self.target_image_name, target_image.cpu().numpy()
                 )
 
+        # Input and target stay aligned; supervision border exclusion is mask-based.
         loss_mask = self._compute_loss_mask(
             height_start=self.crop_coords["height_start"],
             height_end=self.crop_coords["height_end"],
