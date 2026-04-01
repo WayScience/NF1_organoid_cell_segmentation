@@ -1,5 +1,6 @@
-import random
+import argparse
 import pathlib
+import random
 from typing import Any, Callable
 
 import joblib
@@ -27,6 +28,18 @@ from splitters.HashSplitter import HashSplitter
 from trainers.UNetTrainer import UNetTrainer
 
 # %%
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--epochs", type=int, default=20)
+parser.add_argument("--n-trials", type=int, default=4)
+parser.add_argument("--max-train-batches", type=int, default=-1)
+parser.add_argument("--max-eval-batches", type=int, default=-1)
+parser.add_argument("--enable-image-savers", type=int, choices=[0, 1], default=1)
+args = parser.parse_args()
+
+max_train_batches = None if args.max_train_batches <= 0 else args.max_train_batches
+max_eval_batches = None if args.max_eval_batches <= 0 else args.max_eval_batches
 
 
 class OptimizationManager:
@@ -263,8 +276,13 @@ whole_image_saver = SaveWholeSlices(
 
 callbacks_args = {
     "early_stopping_counter_threshold": 5,
-    "image_savers": [image_prediction_saver, whole_image_saver],
+    "image_savers": (
+        [image_prediction_saver, whole_image_saver]
+        if args.enable_image_savers == 1
+        else None
+    ),
     "image_postprocessor": image_postprocessor,
+    "max_eval_batches": max_eval_batches,
 }
 
 # %%
@@ -275,11 +293,12 @@ optimization_manager = OptimizationManager(
     dataset=crop_image_dataset,
     callbacks_args=callbacks_args,
     model_factory=lambda: UNet(in_channels=3, out_channels=3),
-    epochs=20,
+    epochs=args.epochs,
+    max_train_batches=max_train_batches,
 )
 
 study = optuna.create_study(study_name="model_training", direction="minimize")
-study.optimize(optimization_manager, n_trials=4)
+study.optimize(optimization_manager, n_trials=args.n_trials)
 
 # %%
 

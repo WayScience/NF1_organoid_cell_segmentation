@@ -23,6 +23,7 @@ class UNetTrainer:
         epochs: int = 10,
         device: Union[str, torch.device] = "cuda",
         use_amp: bool = True,
+        max_train_batches: int | None = None,
     ) -> None:
         self.model = model
         self.model_optimizer = model_optimizer
@@ -36,6 +37,7 @@ class UNetTrainer:
             device if isinstance(device, torch.device) else torch.device(device)
         )
         self.use_amp = use_amp  # Automatic Mixed Precision (AMP)
+        self.max_train_batches = max_train_batches
 
         if self.use_amp:
             if self.device.type == "cuda":
@@ -100,6 +102,12 @@ class UNetTrainer:
                 self.callbacks(**train_data)
 
                 if not train_data["continue_training"]:
+                    break
+
+                if (
+                    self.max_train_batches is not None
+                    and (batch + 1) >= self.max_train_batches
+                ):
                     break
 
             train_data["callback_hook"] = "on_epoch_end"

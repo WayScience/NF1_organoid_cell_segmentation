@@ -23,6 +23,7 @@ class Callbacks:
         image_savers: Optional[Union[Any, List[Any]]] = None,
         image_postprocessor: Any = lambda x: x,
         batch_log_every_n: int = 50,
+        max_eval_batches: int | None = None,
     ):
         self.metrics = metrics
         self.loss = loss
@@ -32,6 +33,7 @@ class Callbacks:
         if batch_log_every_n <= 0:
             raise ValueError("batch_log_every_n must be a positive integer")
         self.batch_log_every_n = batch_log_every_n
+        self.max_eval_batches = max_eval_batches
         self.best_loss_value = float("inf")  # We always want to minimize the loss
         self.early_stopping_counter = 0
         self.loss_value = None
@@ -75,7 +77,7 @@ class Callbacks:
         model.eval()
 
         with torch.no_grad():
-            for samples in dataloader:
+            for batch_idx, samples in enumerate(dataloader):
                 generated_predictions = model(samples["input"])
                 sigmoid_generated_predictions = generated_predictions.clone()
 
@@ -106,6 +108,12 @@ class Callbacks:
                         data_split_logging=data_split,
                         loss_mask=samples.get("loss_mask"),
                     )
+
+                if (
+                    self.max_eval_batches is not None
+                    and (batch_idx + 1) >= self.max_eval_batches
+                ):
+                    break
 
             self._log_metrics(time_step=time_step)
 
