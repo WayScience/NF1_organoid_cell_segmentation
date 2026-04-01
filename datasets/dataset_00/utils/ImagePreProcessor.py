@@ -25,7 +25,6 @@ class ImagePreProcessor:
         self.device = (
             device if isinstance(device, torch.device) else torch.device(device)
         )
-        self.crop_margin = image_specs["crop_margin"]
         self.input_transform = input_transform
         self.target_transform = target_transform
 
@@ -49,27 +48,6 @@ class ImagePreProcessor:
         """
 
         return torch.from_numpy(img).to(dtype=torch.float32, device=self.device)
-
-    def crop_img(self, img: np.ndarray):
-        """
-        Images can be the following dimensions:
-        (C, Z, H, W)
-        where:
-        C: Number of semantic segmentation masks
-        Z: Number of Z-slices
-        H: Height of the image (in pixels)
-        W: Width of the image (in pixels)
-        """
-
-        if self.crop_margin is None:
-            return img
-
-        return img[
-            :,
-            :,
-            self.crop_margin : -self.crop_margin,
-            self.crop_margin : -self.crop_margin,
-        ]
 
     def __call__(
         self, input_img: np.ndarray, target_img: np.ndarray
