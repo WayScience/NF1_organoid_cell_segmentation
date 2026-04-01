@@ -89,7 +89,6 @@ class ImagePreProcessor:
         input_img = input_img / self.image_specs["input_max_pixel_value"]
 
         target_img = instance_to_semantic_segmentation(instance_mask=target_img)
-        target_img = self.crop_img(img=target_img)
 
         input_img = self.format_img(input_img)
         target_img = self.format_img(target_img)

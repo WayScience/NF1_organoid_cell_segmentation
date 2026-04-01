@@ -25,11 +25,13 @@ class CellSlicetoSliceDataset(Dataset):
         input_image_name: Optional[str] = None,
         target_image_name: Optional[str] = None,
     ):
-
         image_selector.set_image_specs(**image_specs)
         self.data_crops = image_selector(image_paths)
         self.image_preprocessor = image_preprocessor
         self.image_preprocessor.set_image_specs(**image_specs)
+        self.crop_margin = image_specs.get("crop_margin", 0)
+        self.image_height = image_specs["image_shape"][1]
+        self.image_width = image_specs["image_shape"][2]
 
         self.image_cache_path = image_cache_path
 
@@ -100,6 +102,33 @@ class CellSlicetoSliceDataset(Dataset):
             ],
         )
 
+    def _compute_loss_mask(
+        self,
+        height_start: int,
+        height_end: int,
+        width_start: int,
+        width_end: int,
+        device: torch.device,
+    ) -> torch.Tensor:
+        crop_height = height_end - height_start
+        crop_width = width_end - width_start
+
+        if self.crop_margin <= 0:
+            return torch.ones((1, 1, crop_height, crop_width), device=device)
+
+        y_coords = torch.arange(height_start, height_end, device=device)
+        x_coords = torch.arange(width_start, width_end, device=device)
+
+        valid_y = (y_coords >= self.crop_margin) & (
+            y_coords < (self.image_height - self.crop_margin)
+        )
+        valid_x = (x_coords >= self.crop_margin) & (
+            x_coords < (self.image_width - self.crop_margin)
+        )
+
+        valid_hw = (valid_y[:, None] & valid_x[None, :]).to(dtype=torch.float32)
+        return valid_hw.unsqueeze(0).unsqueeze(0)
+
     def __getitem__(self, _idx: int):
         """Returns input and target data pairs."""
 
@@ -161,9 +190,18 @@ class CellSlicetoSliceDataset(Dataset):
                     cache_dir / self.target_image_name, target_image.cpu().numpy()
                 )
 
+        loss_mask = self._compute_loss_mask(
+            height_start=self.crop_coords["height_start"],
+            height_end=self.crop_coords["height_end"],
+            width_start=self.crop_coords["width_start"],
+            width_end=self.crop_coords["width_end"],
+            device=input_image.device,
+        )
+
         return {
             "input": input_image,
             "target": target_image,
+            "loss_mask": loss_mask,
             "metadata": self.metadata,
             "processing_metadata": (
                 {} if self.processing_data is None else self.processing_data

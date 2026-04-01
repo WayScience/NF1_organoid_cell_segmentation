@@ -45,14 +45,44 @@ class ConfusionMetrics(AbstractMetric):
         self.false_positives = torch.zeros(3, device=self.device)
         self.false_negatives = torch.zeros(3, device=self.device)
 
+    @staticmethod
+    def _prepare_loss_mask(
+        loss_mask: Optional[torch.Tensor], targets: torch.Tensor
+    ) -> torch.Tensor:
+        if loss_mask is None:
+            return torch.ones_like(targets[:, :1, :, :, :])
+
+        mask = loss_mask.to(device=targets.device, dtype=targets.dtype)
+
+        if mask.ndim == 4:
+            mask = mask.unsqueeze(1)
+
+        if mask.ndim != 5:
+            raise ValueError("loss_mask must have 4 or 5 dimensions.")
+
+        if mask.shape[0] != targets.shape[0] or mask.shape[2:] != targets.shape[2:]:
+            raise ValueError(
+                "loss_mask must match targets batch and spatial dimensions."
+            )
+
+        if mask.shape[1] not in {1, targets.shape[1]}:
+            raise ValueError(
+                "loss_mask channel dimension must be 1 or match targets channels."
+            )
+
+        if mask.shape[1] == 1:
+            mask = mask.expand(-1, targets.shape[1], -1, -1, -1)
+
+        return mask
+
     def forward(
         self,
         generated_predictions: torch.Tensor,
         targets: torch.Tensor,
         data_split_logging: str,
+        loss_mask: Optional[torch.Tensor] = None,
         **kwargs,
     ) -> dict[str, torch.Tensor] | None:
-
         if generated_predictions.shape != targets.shape:
             raise ValueError(
                 "The generated predictions and targets must be the same shape."
@@ -62,11 +92,13 @@ class ConfusionMetrics(AbstractMetric):
             generated_predictions = generated_predictions.unsqueeze(0)
             targets = targets.unsqueeze(0)
 
+        mask = self._prepare_loss_mask(loss_mask=loss_mask, targets=targets)
+
         preds = (generated_predictions > self.prediction_threshold).float()
 
-        tp = (preds * targets).sum(dim=(0, 2, 3, 4))
-        fp = (preds * (1 - targets)).sum(dim=(0, 2, 3, 4))
-        fn = ((1 - preds) * targets).sum(dim=(0, 2, 3, 4))
+        tp = (preds * targets * mask).sum(dim=(0, 2, 3, 4))
+        fp = (preds * (1 - targets) * mask).sum(dim=(0, 2, 3, 4))
+        fn = ((1 - preds) * targets * mask).sum(dim=(0, 2, 3, 4))
 
         self.data_split_logging = data_split_logging
 
@@ -77,7 +109,6 @@ class ConfusionMetrics(AbstractMetric):
         return None
 
     def get_metric_data(self) -> dict[str, torch.Tensor]:
-
         metrics = {}
 
         precision = torch.where(

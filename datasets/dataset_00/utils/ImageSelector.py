@@ -190,21 +190,16 @@ class ImageSelector:
         """
 
         crop_coords = []
-        h_margin = self.crop_margin
-        w_margin = self.crop_margin
         crop_h = self.input_crop_shape[1]
         crop_w = self.input_crop_shape[2]
 
-        h_min = h_margin
-        w_min = w_margin
-        h_max_start = self.image_shape[1] - h_margin - crop_h
-        w_max_start = self.image_shape[2] - w_margin - crop_w
+        h_min = 0
+        w_min = 0
+        h_max_start = self.image_shape[1] - crop_h
+        w_max_start = self.image_shape[2] - crop_w
 
         if h_max_start < h_min or w_max_start < w_min:
-            raise ValueError(
-                "Crop margin/crop size leaves no valid crop region. "
-                "Reduce crop_margin or crop size."
-            )
+            raise ValueError("Crop size leaves no valid crop region. Reduce crop size.")
 
         y_starts = range(h_min, h_max_start + 1, self.crop_stride)
         x_starts = range(w_min, w_max_start + 1, self.crop_stride)

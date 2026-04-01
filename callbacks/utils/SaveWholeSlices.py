@@ -8,6 +8,7 @@ import tifffile
 import torch
 
 from .image_padding_specs import compute_patch_mapping
+from .border_mask import apply_border_mask
 from .save_utils import save_image_locally, save_image_mlflow
 
 
@@ -40,6 +41,39 @@ class SaveWholeSlices:
 
         self.pad_width, self.original_crop_coords = None, None
         self.epoch = None
+        self.crop_margin = image_specs.get("crop_margin", 0)
+
+    def compute_padded_valid_mask(
+        self, padded_image_shape: tuple[int, int, int], device: torch.device
+    ) -> torch.Tensor:
+        valid_mask = torch.zeros(padded_image_shape, dtype=torch.float32, device=device)
+
+        z_slice = self.original_crop_coords[1]
+        height_slice = self.original_crop_coords[2]
+        width_slice = self.original_crop_coords[3]
+
+        z_start, z_end = z_slice.start, z_slice.stop
+        h_start, h_end = height_slice.start, height_slice.stop
+        w_start, w_end = width_slice.start, width_slice.stop
+
+        if self.crop_margin <= 0:
+            valid_mask[z_start:z_end, h_start:h_end, w_start:w_end] = 1.0
+            return valid_mask
+
+        if (h_end - h_start) <= (2 * self.crop_margin) or (w_end - w_start) <= (
+            2 * self.crop_margin
+        ):
+            raise ValueError(
+                "crop_margin is too large for the whole-image spatial dimensions."
+            )
+
+        valid_mask[
+            z_start:z_end,
+            h_start + self.crop_margin : h_end - self.crop_margin,
+            w_start + self.crop_margin : w_end - self.crop_margin,
+        ] = 1.0
+
+        return valid_mask
 
     def predict_target(
         self, padded_image: torch.Tensor, model: torch.nn.Module
@@ -58,6 +92,10 @@ class SaveWholeSlices:
             device=padded_image.device,
         )
         weight = torch.zeros_like(output)
+        valid_mask = self.compute_padded_valid_mask(
+            padded_image_shape=padded_image.shape,
+            device=padded_image.device,
+        )
 
         spatial_ranges = [
             range(0, s - c + 1, st)
@@ -78,9 +116,10 @@ class SaveWholeSlices:
                     generated_prediction=model(crop)
                 ).squeeze(0)
 
+            crop_valid_mask = valid_mask[slices].unsqueeze(0)
             all_slices = (slice(None), *slices)
-            output[all_slices] += generated_prediction
-            weight[all_slices] += 1.0
+            output[all_slices] += generated_prediction * crop_valid_mask
+            weight[all_slices] += crop_valid_mask
 
         valid_weight = weight > 0
         output[valid_weight] /= weight[valid_weight]
@@ -194,10 +233,14 @@ class SaveWholeSlices:
                 pad_slices=True,
             )
 
+            masked_target = apply_border_mask(
+                image=image_sample["target"], crop_margin=self.crop_margin
+            )
+
             sample_image = self.save_image(
                 image_path=image_sample["target_path"],
                 image_type="target",
-                image=image_sample["target"],
+                image=masked_target,
             )
 
             # Only save these images if the segmentation mask isn't black

@@ -88,6 +88,7 @@ class Callbacks:
                     ),
                     targets=samples["target"],
                     data_split_logging=data_split,
+                    loss_mask=samples.get("loss_mask"),
                 )
 
                 for metric in self.metrics:
@@ -99,6 +100,7 @@ class Callbacks:
                         ),
                         targets=samples["target"],
                         data_split_logging=data_split,
+                        loss_mask=samples.get("loss_mask"),
                     )
 
             self._log_metrics(time_step=time_step)

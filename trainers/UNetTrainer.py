@@ -24,7 +24,6 @@ class UNetTrainer:
         device: Union[str, torch.device] = "cuda",
         use_amp: bool = True,
     ) -> None:
-
         self.model = model
         self.model_optimizer = model_optimizer
         self.model_loss = model_loss
@@ -80,6 +79,7 @@ class UNetTrainer:
                     loss = self.model_loss(
                         targets=targets,
                         generated_predictions=generated_predictions,
+                        loss_mask=batch_data.get("loss_mask"),
                     )
 
                 train_data["generated_predictions"] = generated_predictions

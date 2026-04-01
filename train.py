@@ -234,6 +234,7 @@ mask_idx_mapping = {0: "background", 1: "inner-cell", 2: "cell-boundary"}
 
 image_prediction_saver = SaveEpochSlices(
     image_dataset=val_dataloader.dataset.dataset,
+    image_specs=image_specs,
     mask_idx_mapping=mask_idx_mapping,
     image_postprocessor=image_postprocessor,
     image_dataset_idxs=crop_dataset_idxs,
