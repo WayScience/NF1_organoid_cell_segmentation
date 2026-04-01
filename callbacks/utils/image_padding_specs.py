@@ -13,9 +13,11 @@ def compute_pad(
         raise ValueError(
             "The crop dimensions must be smaller than the image dimensions."
         )
+    if stride <= 0:
+        raise ValueError("Stride must be a positive integer.")
 
     remainder = (image_dim_size - crop_dim_size) % stride
-    total_pad = stride - remainder
+    total_pad = (stride - remainder) % stride
 
     return total_pad // 2, total_pad - total_pad // 2
 
