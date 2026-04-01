@@ -1,7 +1,4 @@
 import random
-import sys
-
-sys.path.append("utils")
 import pathlib
 from typing import Any, Callable
 
@@ -154,7 +151,7 @@ patient_folders = [
 ]
 # %%
 
-device = torch.device("cuda")
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 random.seed(0)
 np.random.seed(0)
 torch.manual_seed(0)

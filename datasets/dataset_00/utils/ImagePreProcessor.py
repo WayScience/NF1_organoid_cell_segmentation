@@ -3,7 +3,8 @@ from typing import Any, Optional, Tuple, Union
 import numpy as np
 import torch
 import torch.nn.functional as F
-from instance_to_semantic_segmentation import instance_to_semantic_segmentation
+
+from utils.instance_to_semantic_segmentation import instance_to_semantic_segmentation
 
 
 class ImagePreProcessor:

@@ -2,7 +2,6 @@ import pathlib
 from collections import defaultdict
 from typing import Any, Optional, Union
 
-import numpy as np
 import tifffile
 import torch
 
@@ -87,7 +86,7 @@ class ImageSelector:
     """
 
     def select_zslices(
-        self, img: np.ndarray, img_path: pathlib.Path, neighbors_per_side: int
+        self, z_depth: int, img_path: pathlib.Path, neighbors_per_side: int
     ) -> dict[pathlib.Path, list[dict[str, Any]]]:
         """
         Expects image of shape: (Z, H, W)
@@ -100,7 +99,7 @@ class ImageSelector:
 
         for z_index in range(
             neighbors_per_side,
-            img.shape[0] - neighbors_per_side,
+            z_depth - neighbors_per_side,
             self.slice_stride,
         ):
             selected_zslices = []
@@ -116,6 +115,21 @@ class ImageSelector:
             )
 
         return zslice_groups
+
+    @staticmethod
+    def get_z_depth(image_path: pathlib.Path) -> int:
+        with tifffile.TiffFile(image_path) as tiff_file:
+            image_shape = tiff_file.series[0].shape
+
+        if len(image_shape) == 2:
+            return 1
+
+        if len(image_shape) < 2:
+            raise ValueError(
+                f"Invalid image dimensions for {image_path}: {image_shape}"
+            )
+
+        return image_shape[0]
 
     def filter_symmetric_centered_overlapping_slices(
         self,
@@ -241,18 +255,16 @@ class ImageSelector:
         data_locations = []
 
         for img_path in img_paths:
+            input_z_depth = self.get_z_depth(img_path["input_path"])
             z_slices_input = self.select_zslices(
-                tifffile.imread(img_path["input_path"]).astype(np.float32)
-                / self.input_max_pixel_value,
+                input_z_depth,
                 img_path["input_path"],
                 neighbors_per_side=self.input_neighbors_per_side,
             )
 
-            target_img = tifffile.imread(img_path["target_path"])
-            target_img = (target_img != 0).astype(np.float32)
-
+            target_z_depth = self.get_z_depth(img_path["target_path"])
             z_slices_target = self.select_zslices(
-                target_img,
+                target_z_depth,
                 img_path["target_path"],
                 neighbors_per_side=self.target_neighbors_per_side,
             )

@@ -143,6 +143,8 @@ class CellSlicetoSliceDataset(Dataset):
     def __getitem__(self, _idx: int):
         """Returns input and target data pairs."""
 
+        self.processing_data = None
+
         self.dataset_id = _idx
 
         self.input_path = self.data_crops[_idx]["input_path"]
@@ -155,17 +157,20 @@ class CellSlicetoSliceDataset(Dataset):
         self.crop_coords = self.data_crops[_idx]["crop_coords"]
 
         self.patient = self.input_path.parents[2].name
-        input_slice_str = "".join(map(str, self.input_slices))
-        target_slice_str = "".join(map(str, self.target_slices))
+        input_slice_str = ",".join(map(str, self.input_slices))
+        target_slice_str = ",".join(map(str, self.target_slices))
 
         # For splitting image data
         # Ensures each fov belongs to a different split
-        self.id = f"{self.patient}{self.well}{self.fov}"
+        self.id = f"patient={self.patient}|well={self.well}|fov={self.fov}"
 
         # For sampling images per epoch
         h0, h1 = self.crop_coords["height_start"], self.crop_coords["height_end"]
         w0, w1 = self.crop_coords["width_start"], self.crop_coords["width_end"]
-        self.sample_id = f"{self.id}{input_slice_str}{target_slice_str}{h0}{h1}{w0}{w1}"
+        self.sample_id = (
+            f"{self.id}|input_z_slices={input_slice_str}|target_z_slices={target_slice_str}"
+            f"|crop_height={h0}:{h1}|crop_width={w0}:{w1}"
+        )
 
         # Ensure only the data for splitting is returned rather than loading each image
         if self.split_data:
