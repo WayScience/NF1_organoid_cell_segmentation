@@ -103,12 +103,11 @@ class UNetTrainer:
                     break
 
             train_data["callback_hook"] = "on_epoch_end"
-            with torch.amp.autocast(enabled=self.use_amp, device_type=self.device.type):
-                train_data["continue_training"] = self.callbacks(
-                    train_dataloader=self.train_dataloader,
-                    val_dataloader=self.val_dataloader,
-                    **train_data,
-                )
+            train_data["continue_training"] = self.callbacks(
+                train_dataloader=self.train_dataloader,
+                val_dataloader=self.val_dataloader,
+                **train_data,
+            )
 
             if not train_data["continue_training"]:
                 break

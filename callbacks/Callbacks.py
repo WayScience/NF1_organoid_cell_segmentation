@@ -22,12 +22,16 @@ class Callbacks:
         early_stopping_counter_threshold: int,
         image_savers: Optional[Union[Any, List[Any]]] = None,
         image_postprocessor: Any = lambda x: x,
+        batch_log_every_n: int = 50,
     ):
         self.metrics = metrics
         self.loss = loss
         self.early_stopping_counter_threshold = early_stopping_counter_threshold
         self.image_savers = image_savers
         self.image_postprocessor = image_postprocessor
+        if batch_log_every_n <= 0:
+            raise ValueError("batch_log_every_n must be a positive integer")
+        self.batch_log_every_n = batch_log_every_n
         self.best_loss_value = float("inf")  # We always want to minimize the loss
         self.early_stopping_counter = 0
         self.loss_value = None
@@ -147,7 +151,8 @@ class Callbacks:
         print(f"Starting epoch {epoch}")
 
     def _on_batch_start(self, batch: int, **kwargs) -> None:
-        print(f"Starting batch {batch}")
+        if batch % self.batch_log_every_n == 0:
+            print(f"Starting batch {batch}")
 
     def _on_epoch_end(
         self,

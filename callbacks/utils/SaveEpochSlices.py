@@ -100,7 +100,9 @@ class SaveEpochSlices:
     def predict_target(
         self, image: torch.Tensor, model: torch.nn.Module
     ) -> torch.Tensor:
-        return self.image_postprocessor(model(image.unsqueeze(0)).squeeze(0))
+        with torch.no_grad():
+            prediction = model(image.unsqueeze(0)).squeeze(0)
+        return self.image_postprocessor(prediction)
 
     def __call__(self, model: torch.nn.Module, epoch: int) -> None:
         """Save selected crop samples for an epoch."""
