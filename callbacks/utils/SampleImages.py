@@ -16,7 +16,6 @@ class SampleImages:
         image_fraction: float,
         dataset_idxs: Optional[list[int]] = None,
     ) -> None:
-
         self.is_dataset = dataset_idxs is not None
         self.datastruct = datastruct
         self.dataset_idxs = dataset_idxs
@@ -33,7 +32,9 @@ class SampleImages:
 
         self.upper_thresh = int(self.divisor * image_fraction)
 
-    def sample_images(self, metadata_dataset_id: int, metadata_sample_id: int) -> int:
+    def sample_images(
+        self, metadata_dataset_id: int, metadata_sample_id: Optional[str]
+    ) -> Optional[int]:
         """
         Hash-based sampling using sample ids.
         """

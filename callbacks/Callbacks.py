@@ -22,12 +22,18 @@ class Callbacks:
         early_stopping_counter_threshold: int,
         image_savers: Optional[Union[Any, List[Any]]] = None,
         image_postprocessor: Any = lambda x: x,
+        batch_log_every_n: int = 50,
+        max_eval_batches: int | None = None,
     ):
         self.metrics = metrics
         self.loss = loss
         self.early_stopping_counter_threshold = early_stopping_counter_threshold
         self.image_savers = image_savers
         self.image_postprocessor = image_postprocessor
+        if batch_log_every_n <= 0:
+            raise ValueError("batch_log_every_n must be a positive integer")
+        self.batch_log_every_n = batch_log_every_n
+        self.max_eval_batches = max_eval_batches
         self.best_loss_value = float("inf")  # We always want to minimize the loss
         self.early_stopping_counter = 0
         self.loss_value = None
@@ -44,7 +50,6 @@ class Callbacks:
         """
 
         for name, loss_value in self.loss.get_metric_data().items():
-
             # Stores the loss value to assess if training should stop early
             if "loss" in name and "component" not in name:
                 self.loss_value = loss_value
@@ -69,11 +74,10 @@ class Callbacks:
         device: Union[str, torch.device] = "cuda",
         **kwargs,
     ) -> None:
-
         model.eval()
 
         with torch.no_grad():
-            for samples in dataloader:
+            for batch_idx, samples in enumerate(dataloader):
                 generated_predictions = model(samples["input"])
                 sigmoid_generated_predictions = generated_predictions.clone()
 
@@ -90,6 +94,7 @@ class Callbacks:
                     ),
                     targets=samples["target"],
                     data_split_logging=data_split,
+                    loss_mask=samples.get("loss_mask"),
                 )
 
                 for metric in self.metrics:
@@ -101,7 +106,14 @@ class Callbacks:
                         ),
                         targets=samples["target"],
                         data_split_logging=data_split,
+                        loss_mask=samples.get("loss_mask"),
                     )
+
+                if (
+                    self.max_eval_batches is not None
+                    and (batch_idx + 1) >= self.max_eval_batches
+                ):
+                    break
 
             self._log_metrics(time_step=time_step)
 
@@ -147,7 +159,8 @@ class Callbacks:
         print(f"Starting epoch {epoch}")
 
     def _on_batch_start(self, batch: int, **kwargs) -> None:
-        print(f"Starting batch {batch}")
+        if batch % self.batch_log_every_n == 0:
+            print(f"Starting batch {batch}")
 
     def _on_epoch_end(
         self,
@@ -176,12 +189,13 @@ class Callbacks:
             )
 
         # Images can be saved in different ways if desired in the future
-        if self.image_savers is not None and not isinstance(self.image_savers, list):
-            self.image_savers(model=model, epoch=epoch)
-
-        else:
+        if self.image_savers is None:
+            pass
+        elif isinstance(self.image_savers, list):
             for image_saver in self.image_savers:
                 image_saver(model=model, epoch=epoch)
+        else:
+            self.image_savers(model=model, epoch=epoch)
 
         val_sample = next(iter(val_dataloader))
         val_sample = val_sample["input"]

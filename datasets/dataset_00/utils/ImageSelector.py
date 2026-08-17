@@ -2,7 +2,6 @@ import pathlib
 from collections import defaultdict
 from typing import Any, Optional, Union
 
-import numpy as np
 import tifffile
 import torch
 
@@ -87,7 +86,7 @@ class ImageSelector:
     """
 
     def select_zslices(
-        self, img: np.ndarray, img_path: pathlib.Path, neighbors_per_side: int
+        self, z_depth: int, img_path: pathlib.Path, neighbors_per_side: int
     ) -> dict[pathlib.Path, list[dict[str, Any]]]:
         """
         Expects image of shape: (Z, H, W)
@@ -100,10 +99,9 @@ class ImageSelector:
 
         for z_index in range(
             neighbors_per_side,
-            img.shape[0] - neighbors_per_side,
+            z_depth - neighbors_per_side,
             self.slice_stride,
         ):
-
             selected_zslices = []
 
             for z_index_neigh in range(
@@ -118,6 +116,21 @@ class ImageSelector:
 
         return zslice_groups
 
+    @staticmethod
+    def get_z_depth(image_path: pathlib.Path) -> int:
+        with tifffile.TiffFile(image_path) as tiff_file:
+            image_shape = tiff_file.series[0].shape
+
+        if len(image_shape) == 2:
+            return 1
+
+        if len(image_shape) < 2:
+            raise ValueError(
+                f"Invalid image dimensions for {image_path}: {image_shape}"
+            )
+
+        return image_shape[0]
+
     def filter_symmetric_centered_overlapping_slices(
         self,
         data_locations: list[dict[str, dict[pathlib.Path, dict[str, Any]]]],
@@ -129,7 +142,9 @@ class ImageSelector:
         overlapping_data = []
 
         for locations in data_locations:
-            for input_location, target_location in zip(locations["input"], locations["target"]):
+            for input_location, target_location in zip(
+                locations["input"], locations["target"]
+            ):
                 input_info = locations["input"][input_location]
                 target_info = locations["target"][target_location]
 
@@ -185,35 +200,35 @@ class ImageSelector:
 
     def generate_crop_coords(self):
         """
-        Naive crop selection
+        Naive crop selection in original image coordinates.
+
+        Coordinates start at 0 (no crop-margin offset) so input and target stay
+        in the same spatial frame. Border supervision is handled by ``loss_mask``.
         """
 
         crop_coords = []
-        y_starts = list(
-            range(
-                0,
-                self.image_shape[1]
-                - (2 * self.crop_margin)  # Both sides of the images were removed
-                - self.crop_stride
-                + 1,
-                self.crop_stride,
-            )
-        )
-        x_starts = list(
-            range(
-                0,
-                self.image_shape[2] - (2 * self.crop_margin) - self.crop_stride + 1,
-                self.crop_stride,
-            )
-        )
+        crop_h = self.input_crop_shape[1]
+        crop_w = self.input_crop_shape[2]
+
+        h_min = 0
+        w_min = 0
+        h_max_start = self.image_shape[1] - crop_h
+        w_max_start = self.image_shape[2] - crop_w
+
+        if h_max_start < h_min or w_max_start < w_min:
+            raise ValueError("Crop size leaves no valid crop region. Reduce crop size.")
+
+        y_starts = range(h_min, h_max_start + 1, self.crop_stride)
+        x_starts = range(w_min, w_max_start + 1, self.crop_stride)
+
         for y in y_starts:
             for x in x_starts:
                 crop_coords.append(
                     {
                         "height_start": y,
-                        "height_end": y + self.input_crop_shape[1],
+                        "height_end": y + crop_h,
                         "width_start": x,
-                        "width_end": x + self.input_crop_shape[2],
+                        "width_end": x + crop_w,
                     }
                 )
         return crop_coords
@@ -226,7 +241,6 @@ class ImageSelector:
                 data_crop = base_data.copy()
                 data_crop["crop_coords"] = crop
                 data_crops.append(data_crop)
-
 
         return data_crops
 
@@ -241,18 +255,16 @@ class ImageSelector:
         data_locations = []
 
         for img_path in img_paths:
+            input_z_depth = self.get_z_depth(img_path["input_path"])
             z_slices_input = self.select_zslices(
-                tifffile.imread(img_path["input_path"]).astype(np.float32)
-                / self.input_max_pixel_value,
+                input_z_depth,
                 img_path["input_path"],
                 neighbors_per_side=self.input_neighbors_per_side,
             )
 
-            target_img = tifffile.imread(img_path["target_path"])
-            target_img = (target_img != 0).astype(np.float32)
-
+            target_z_depth = self.get_z_depth(img_path["target_path"])
             z_slices_target = self.select_zslices(
-                target_img,
+                target_z_depth,
                 img_path["target_path"],
                 neighbors_per_side=self.target_neighbors_per_side,
             )

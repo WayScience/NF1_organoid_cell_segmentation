@@ -8,22 +8,27 @@ import tifffile
 import torch
 
 from .save_utils import save_image_mlflow
+from .border_mask import apply_border_mask
 
 
 class SaveEpochSlices:
     """
-    Saves image crops containing multiple slices
+    Save crop-level images for inspection during training.
+
+    Inputs are saved unmasked for context. Target and generated segmentation
+    outputs are saved with crop-margin border masking.
     """
 
     def __init__(
         self,
         image_dataset: torch.utils.data.Dataset,
+        image_specs: dict[str, Any],
         mask_idx_mapping: dict[int, str],
         image_postprocessor: Any = lambda x: x,
         image_dataset_idxs: Optional[list[int]] = None,
     ) -> None:
-
         self.image_dataset = image_dataset
+        self.crop_margin = image_specs.get("crop_margin", 0)
         self.mask_idx_mapping = mask_idx_mapping
         self.image_dataset_idxs = image_dataset_idxs
         self.crop_key_order = ["height_start", "height_end", "width_start", "width_end"]
@@ -95,18 +100,26 @@ class SaveEpochSlices:
     def predict_target(
         self, image: torch.Tensor, model: torch.nn.Module
     ) -> torch.Tensor:
-        return self.image_postprocessor(model(image.unsqueeze(0)).squeeze(0))
+        with torch.no_grad():
+            prediction = model(image.unsqueeze(0)).squeeze(0)
+        return self.image_postprocessor(prediction)
 
     def __call__(self, model: torch.nn.Module, epoch: int) -> None:
+        """Save selected crop samples for an epoch."""
         self.epoch = epoch
         for sample_idx in self.image_dataset_idxs:
             sample = self.image_dataset[sample_idx]
             self.metadata = sample["metadata"]
 
+            # Mask uncertain segmentation borders for artifact consistency.
+            masked_target = apply_border_mask(
+                image=sample["target"], crop_margin=self.crop_margin
+            )
+
             sample_image = self.save_image(
                 image_path=sample["target_path"],
                 image_type="target",
-                image=sample["target"],
+                image=masked_target,
             )
 
             # Only save these images if the segmentation mask isn't black
@@ -119,6 +132,10 @@ class SaveEpochSlices:
 
                 generated_prediction = self.predict_target(
                     image=sample["input"], model=model
+                )
+                # Keep full input context, but save masked segmentation outputs.
+                generated_prediction = apply_border_mask(
+                    image=generated_prediction, crop_margin=self.crop_margin
                 )
 
                 self.save_image(

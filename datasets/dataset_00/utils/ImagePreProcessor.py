@@ -3,12 +3,16 @@ from typing import Any, Optional, Tuple, Union
 import numpy as np
 import torch
 import torch.nn.functional as F
-from instance_to_semantic_segmentation import instance_to_semantic_segmentation
+
+from utils.instance_to_semantic_segmentation import instance_to_semantic_segmentation
 
 
 class ImagePreProcessor:
     """
-    Processes the image prior to model training and inferencing
+    Process image tensors prior to training and inference.
+
+    This preprocessor normalizes inputs and converts instance masks to semantic
+    channels. Spatial border exclusion is handled downstream via ``loss_mask``.
     """
 
     def __init__(
@@ -22,7 +26,6 @@ class ImagePreProcessor:
         self.device = (
             device if isinstance(device, torch.device) else torch.device(device)
         )
-        self.crop_margin = image_specs["crop_margin"]
         self.input_transform = input_transform
         self.target_transform = target_transform
 
@@ -47,27 +50,6 @@ class ImagePreProcessor:
 
         return torch.from_numpy(img).to(dtype=torch.float32, device=self.device)
 
-    def crop_img(self, img: np.ndarray):
-        """
-        Images can be the following dimensions:
-        (C, Z, H, W)
-        where:
-        C: Number of semantic segmentation masks
-        Z: Number of Z-slices
-        H: Height of the image (in pixels)
-        W: Width of the image (in pixels)
-        """
-
-        if self.crop_margin is None:
-            return img
-
-        return img[
-            :,
-            :,
-            self.crop_margin : -self.crop_margin,
-            self.crop_margin : -self.crop_margin,
-        ]
-
     def __call__(
         self, input_img: np.ndarray, target_img: np.ndarray
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Tuple[int, int, int, int]]:
@@ -78,6 +60,11 @@ class ImagePreProcessor:
         Z: Number of Z-slices
         H: Height of the image (in pixels)
         W: Width of the image (in pixels)
+
+        Notes
+        -----
+        No H/W border cropping is applied here; crop-margin handling is performed
+        later through a supervision mask to preserve input/target alignment.
         """
 
         if self.input_transform is not None:
@@ -89,7 +76,6 @@ class ImagePreProcessor:
         input_img = input_img / self.image_specs["input_max_pixel_value"]
 
         target_img = instance_to_semantic_segmentation(instance_mask=target_img)
-        target_img = self.crop_img(img=target_img)
 
         input_img = self.format_img(input_img)
         target_img = self.format_img(target_img)

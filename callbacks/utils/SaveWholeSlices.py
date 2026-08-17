@@ -1,3 +1,4 @@
+import contextlib
 import pathlib
 import time
 from typing import Any, Optional
@@ -8,12 +9,16 @@ import tifffile
 import torch
 
 from .image_padding_specs import compute_patch_mapping
+from .border_mask import apply_border_mask
 from .save_utils import save_image_locally, save_image_mlflow
 
 
 class SaveWholeSlices:
     """
-    Saves chosen images, and all voxels from those images, to a 3D tiff format either locally or in MLflow.
+    Save whole-volume inputs and segmentation outputs.
+
+    Inputs are saved at full spatial extent, while target and generated
+    segmentation outputs are masked at the crop-margin border.
     """
 
     def __init__(
@@ -27,8 +32,9 @@ class SaveWholeSlices:
         pad_mode="reflect",
         image_postprocessor: Any = lambda x: x,
         local_save_path: Optional[pathlib.Path] = None,
+        accumulation_dtype: Optional[torch.dtype] = None,
+        use_amp_for_prediction: bool = True,
     ):
-
         self.image_dataset = image_dataset
         self.image_dataset_idxs = image_dataset_idxs
         self.image_specs = image_specs
@@ -38,9 +44,56 @@ class SaveWholeSlices:
         self.pad_mode = pad_mode
         self.image_postprocessor = image_postprocessor
         self.local_save_path = local_save_path
+        self.accumulation_dtype = accumulation_dtype
+        self.use_amp_for_prediction = use_amp_for_prediction
 
         self.pad_width, self.original_crop_coords = None, None
         self.epoch = None
+        self.crop_margin = image_specs.get("crop_margin", 0)
+
+    def compute_padded_valid_mask(
+        self,
+        padded_image_shape: tuple[int, ...],
+        device: torch.device,
+        dtype: torch.dtype = torch.float32,
+    ) -> torch.Tensor:
+        """Build a padded valid-region mask used during prediction stitching.
+
+        The mask is defined in padded image coordinates and excludes the outer
+        H/W border by ``crop_margin`` within the original (unpadded) field of view.
+        Z slices are not margin-masked.
+        """
+        if self.original_crop_coords is None:
+            raise ValueError("original_crop_coords must be set before prediction")
+
+        valid_mask = torch.zeros(padded_image_shape, dtype=dtype, device=device)
+
+        z_slice = self.original_crop_coords[1]
+        height_slice = self.original_crop_coords[2]
+        width_slice = self.original_crop_coords[3]
+
+        z_start, z_end = z_slice.start, z_slice.stop
+        h_start, h_end = height_slice.start, height_slice.stop
+        w_start, w_end = width_slice.start, width_slice.stop
+
+        if self.crop_margin <= 0:
+            valid_mask[z_start:z_end, h_start:h_end, w_start:w_end] = 1.0
+            return valid_mask
+
+        if (h_end - h_start) <= (2 * self.crop_margin) or (w_end - w_start) <= (
+            2 * self.crop_margin
+        ):
+            raise ValueError(
+                "crop_margin is too large for the whole-image spatial dimensions."
+            )
+
+        valid_mask[
+            z_start:z_end,
+            h_start + self.crop_margin : h_end - self.crop_margin,
+            w_start + self.crop_margin : w_end - self.crop_margin,
+        ] = 1.0
+
+        return valid_mask
 
     def predict_target(
         self, padded_image: torch.Tensor, model: torch.nn.Module
@@ -51,17 +104,37 @@ class SaveWholeSlices:
             Z -> Number of Z slices
             H -> Image Height
             W -> Image Width
+
+        Notes
+        -----
+        Patch predictions are stitched by weighted averaging. Both accumulated
+        predictions and accumulation weights are masked so only valid pixels
+        (as defined by ``crop_margin``) contribute to the final output.
         """
+
+        accumulation_dtype = self.accumulation_dtype
+        if accumulation_dtype is None:
+            accumulation_dtype = (
+                torch.float16 if padded_image.device.type == "cuda" else torch.float32
+            )
+
+        if padded_image.device.type != "cuda" and accumulation_dtype == torch.float16:
+            accumulation_dtype = torch.float32
 
         output = torch.zeros(
             (3, *padded_image.shape),
-            dtype=torch.float32,
+            dtype=accumulation_dtype,
             device=padded_image.device,
         )
         weight = torch.zeros_like(output)
+        valid_mask = self.compute_padded_valid_mask(
+            padded_image_shape=padded_image.shape,
+            device=padded_image.device,
+            dtype=accumulation_dtype,
+        )
 
         spatial_ranges = [
-            range(0, s - c, st)
+            range(0, s - c + 1, st)
             for s, c, st in zip(padded_image.shape, self.crop_shape, self.stride)
         ]
 
@@ -74,18 +147,34 @@ class SaveWholeSlices:
             slices = tuple(slice(s, e) for s, e in zip(start, end))
             crop = padded_image[slices].unsqueeze(0)  # add batch dim
 
-            with torch.no_grad():
+            use_autocast = (
+                self.use_amp_for_prediction and padded_image.device.type == "cuda"
+            )
+            amp_ctx = (
+                torch.autocast(device_type="cuda", enabled=True)
+                if use_autocast
+                else contextlib.nullcontext()
+            )
+            with torch.no_grad(), amp_ctx:
                 generated_prediction = self.image_postprocessor(
                     generated_prediction=model(crop)
                 ).squeeze(0)
+                generated_prediction = generated_prediction.to(dtype=accumulation_dtype)
 
+            # Keep only valid contributions while stitching overlapped patches.
+            crop_valid_mask = valid_mask[slices].unsqueeze(0)
             all_slices = (slice(None), *slices)
-            output[all_slices] += generated_prediction
-            weight[all_slices] += 1.0
+            output[all_slices] += generated_prediction * crop_valid_mask
+            weight[all_slices] += crop_valid_mask
 
-        output /= weight
+        valid_weight = weight > 0
+        output = torch.where(
+            valid_weight,
+            output / weight.clamp_min(1e-6),
+            output,
+        )
 
-        return output[self.original_crop_coords]
+        return output[self.original_crop_coords].to(dtype=torch.float32)
 
     def pad_image(self, input_image: torch.Tensor) -> torch.Tensor:
         """
@@ -176,10 +265,8 @@ class SaveWholeSlices:
         model: torch.nn.Module,
         epoch: Optional[int] = None,
     ) -> None:
-
         self.epoch = epoch
         for sample_idx in self.image_dataset_idxs:
-
             image_sample = self.image_dataset[sample_idx]
             self.image_specs["image_shape"][0] = tifffile.imread(
                 image_sample["input_path"]
@@ -196,10 +283,14 @@ class SaveWholeSlices:
                 pad_slices=True,
             )
 
+            masked_target = apply_border_mask(
+                image=image_sample["target"], crop_margin=self.crop_margin
+            )
+
             sample_image = self.save_image(
                 image_path=image_sample["target_path"],
                 image_type="target",
-                image=image_sample["target"],
+                image=masked_target,
             )
 
             # Only save these images if the segmentation mask isn't black

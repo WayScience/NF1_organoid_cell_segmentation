@@ -1,9 +1,7 @@
-import random
-import sys
-
-sys.path.append("utils")
+import argparse
 import pathlib
-from typing import Any
+import random
+from typing import Any, Callable
 
 import joblib
 import mlflow
@@ -16,8 +14,7 @@ from callbacks.utils.SampleImages import SampleImages
 from callbacks.utils.SaveEpochSlices import SaveEpochSlices
 from callbacks.utils.SaveWholeSlices import SaveWholeSlices
 from datasets.dataset_00.CellSlicetoSliceDataset import CellSlicetoSliceDataset
-from datasets.dataset_00.utils.image_metadata import (get_image_paths,
-                                                      get_image_specs)
+from datasets.dataset_00.utils.image_metadata import get_image_paths, get_image_specs
 from datasets.dataset_00.utils.ImagePostProcessor import ImagePostProcessor
 from datasets.dataset_00.utils.ImagePreProcessor import ImagePreProcessor
 from datasets.dataset_00.utils.ImageSelector import ImageSelector
@@ -33,6 +30,18 @@ from trainers.UNetTrainer import UNetTrainer
 # %%
 
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--epochs", type=int, default=20)
+parser.add_argument("--n-trials", type=int, default=4)
+parser.add_argument("--max-train-batches", type=int, default=-1)
+parser.add_argument("--max-eval-batches", type=int, default=-1)
+parser.add_argument("--enable-image-savers", type=int, choices=[0, 1], default=1)
+args = parser.parse_args()
+
+max_train_batches = None if args.max_train_batches <= 0 else args.max_train_batches
+max_eval_batches = None if args.max_eval_batches <= 0 else args.max_eval_batches
+
+
 class OptimizationManager:
     """
     Optuna objective function with MLflow logging.
@@ -44,19 +53,21 @@ class OptimizationManager:
         hash_splitter: Any,
         dataset: Any,
         callbacks_args: dict[str, Any],
+        model_factory: Callable[[], torch.nn.Module],
         **trainer_kwargs,
     ):
         self.trainer = trainer
         self.hash_splitter = hash_splitter
         self.dataset = dataset
         self.callbacks_args = callbacks_args
+        self.model_factory = model_factory
         self.trainer_kwargs = trainer_kwargs
 
     def __call__(self, trial):
         """
         mask_idx_mapping is a global variable.
         """
-        batch_size = trial.suggest_int("batch_size", 4, 13)
+        batch_size = trial.suggest_int("batch_size", 4, 8)
         lr = trial.suggest_float("lr", 1e-5, 1e-2, log=True)
 
         train_dataloader, val_dataloader, test_dataloader = self.hash_splitter(
@@ -65,8 +76,11 @@ class OptimizationManager:
         self.trainer_kwargs["train_dataloader"] = train_dataloader
         self.trainer_kwargs["val_dataloader"] = val_dataloader
 
+        model = self.model_factory()
+        self.trainer_kwargs["model"] = model
+
         optimizer_params = {
-            "params": self.trainer_kwargs["model"].parameters(),
+            "params": model.parameters(),
             "lr": lr,
             "betas": (0.5, 0.999),
         }
@@ -150,7 +164,7 @@ patient_folders = [
 ]
 # %%
 
-device = torch.device("cuda")
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 random.seed(0)
 np.random.seed(0)
 torch.manual_seed(0)
@@ -230,6 +244,7 @@ mask_idx_mapping = {0: "background", 1: "inner-cell", 2: "cell-boundary"}
 
 image_prediction_saver = SaveEpochSlices(
     image_dataset=val_dataloader.dataset.dataset,
+    image_specs=image_specs,
     mask_idx_mapping=mask_idx_mapping,
     image_postprocessor=image_postprocessor,
     image_dataset_idxs=crop_dataset_idxs,
@@ -261,13 +276,14 @@ whole_image_saver = SaveWholeSlices(
 
 callbacks_args = {
     "early_stopping_counter_threshold": 5,
-    "image_savers": [image_prediction_saver, whole_image_saver],
+    "image_savers": (
+        [image_prediction_saver, whole_image_saver]
+        if args.enable_image_savers == 1
+        else None
+    ),
     "image_postprocessor": image_postprocessor,
+    "max_eval_batches": max_eval_batches,
 }
-
-# %%
-
-unet = UNet(in_channels=3, out_channels=3)
 
 # %%
 
@@ -276,12 +292,13 @@ optimization_manager = OptimizationManager(
     hash_splitter=hash_splitter,
     dataset=crop_image_dataset,
     callbacks_args=callbacks_args,
-    model=unet,
-    epochs=20,
+    model_factory=lambda: UNet(in_channels=3, out_channels=3),
+    epochs=args.epochs,
+    max_train_batches=max_train_batches,
 )
 
 study = optuna.create_study(study_name="model_training", direction="minimize")
-study.optimize(optimization_manager, n_trials=4)
+study.optimize(optimization_manager, n_trials=args.n_trials)
 
 # %%
 

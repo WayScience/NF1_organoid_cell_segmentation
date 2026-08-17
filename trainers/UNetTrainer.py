@@ -23,8 +23,8 @@ class UNetTrainer:
         epochs: int = 10,
         device: Union[str, torch.device] = "cuda",
         use_amp: bool = True,
+        max_train_batches: int | None = None,
     ) -> None:
-
         self.model = model
         self.model_optimizer = model_optimizer
         self.model_loss = model_loss
@@ -37,6 +37,7 @@ class UNetTrainer:
             device if isinstance(device, torch.device) else torch.device(device)
         )
         self.use_amp = use_amp  # Automatic Mixed Precision (AMP)
+        self.max_train_batches = max_train_batches
 
         if self.use_amp:
             if self.device.type == "cuda":
@@ -80,6 +81,7 @@ class UNetTrainer:
                     loss = self.model_loss(
                         targets=targets,
                         generated_predictions=generated_predictions,
+                        loss_mask=batch_data.get("loss_mask"),
                     )
 
                 train_data["generated_predictions"] = generated_predictions
@@ -102,13 +104,18 @@ class UNetTrainer:
                 if not train_data["continue_training"]:
                     break
 
+                if (
+                    self.max_train_batches is not None
+                    and (batch + 1) >= self.max_train_batches
+                ):
+                    break
+
             train_data["callback_hook"] = "on_epoch_end"
-            with torch.amp.autocast(enabled=self.use_amp, device_type=self.device.type):
-                train_data["continue_training"] = self.callbacks(
-                    train_dataloader=self.train_dataloader,
-                    val_dataloader=self.val_dataloader,
-                    **train_data,
-                )
+            train_data["continue_training"] = self.callbacks(
+                train_dataloader=self.train_dataloader,
+                val_dataloader=self.val_dataloader,
+                **train_data,
+            )
 
             if not train_data["continue_training"]:
                 break
